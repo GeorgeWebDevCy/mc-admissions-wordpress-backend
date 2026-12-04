@@ -92,64 +92,14 @@ $internal_recipient_end = strpos($source, 'private function can_generate_admissi
 $internal_recipient_source = false !== $internal_recipient_start && false !== $internal_recipient_end
 	? substr($source, $internal_recipient_start, $internal_recipient_end - $internal_recipient_start)
 	: '';
-$acceptance_branch_end = strpos(
-	$internal_recipient_source,
-	"if (!in_array((string) \$template_id, array('offer-letter', 'payment-receipt'), true))"
-);
-$acceptance_branch = false !== $acceptance_branch_end
-	? substr($internal_recipient_source, 0, $acceptance_branch_end)
-	: '';
-$other_copied_template_source = false !== $acceptance_branch_end
-	? substr($internal_recipient_source, $acceptance_branch_end)
-	: '';
-
-if (false === strpos($acceptance_branch, "if ('acceptance-letter' === (string) \$template_id)")) {
-	fwrite(STDERR, "Acceptance Letter internal-copy routing must depend on the template ID.\n");
-	exit(1);
+foreach (array('president@mesoyios.ac.cy', 'accounts@mesoyios.ac.cy', 'pambos.ch@mesoyios.ac.cy', 'marina.c@mesoyios.ac.cy', 'migration@mesoyios.ac.cy', 'ngeorgiou@mesoyios.ac.cy') as $recipient) {
+    if (1 !== substr_count($internal_recipient_source, "'{$recipient}'")) {
+        throw new RuntimeException('Each generated document must include exactly one internal copy for ' . $recipient);
+    }
 }
-foreach (array('$application', 'is_foundation_advancement_programme') as $obsolete_routing_dependency) {
-	if (false !== strpos($internal_recipient_source, $obsolete_routing_dependency)) {
-		fwrite(STDERR, "Acceptance Letter internal-copy routing must not depend on {$obsolete_routing_dependency}.\n");
-		exit(1);
-	}
-}
-
-$acceptance_recipients = array(
-	'president@mesoyios.ac.cy',
-	'accounts@mesoyios.ac.cy',
-	'pambos.ch@mesoyios.ac.cy',
-	'marina.c@mesoyios.ac.cy',
-	'migration@mesoyios.ac.cy',
-);
-foreach ($acceptance_recipients as $recipient) {
-	if (1 !== substr_count($acceptance_branch, "'{$recipient}'")) {
-		fwrite(STDERR, "Every Acceptance Letter must copy exactly one {$recipient} recipient.\n");
-		exit(1);
-	}
-}
-
-foreach (array('president@mesoyios.ac.cy', 'accounts@mesoyios.ac.cy', 'migration@mesoyios.ac.cy') as $acceptance_only_recipient) {
-	if (false !== strpos($other_copied_template_source, "'{$acceptance_only_recipient}'")) {
-		fwrite(STDERR, "Offer Letters and Payment Receipts must not copy Acceptance Letter recipient {$acceptance_only_recipient}.\n");
-		exit(1);
-	}
-}
-foreach (array('pambos.ch@mesoyios.ac.cy', 'marina.c@mesoyios.ac.cy') as $shared_recipient) {
-	if (1 !== substr_count($other_copied_template_source, "'{$shared_recipient}'")) {
-		fwrite(STDERR, "Offer Letters and Payment Receipts must retain exactly one {$shared_recipient} recipient.\n");
-		exit(1);
-	}
-}
-
-foreach (array('offer-letter', 'payment-receipt') as $copied_template) {
+foreach (array('offer-letter', 'payment-receipt', 'acceptance-letter', 'letter-of-assurance', 'late-arrival-affirmation-letter') as $copied_template) {
 	if (false === strpos($internal_recipient_source, "'{$copied_template}'")) {
 		fwrite(STDERR, "Missing required internal-copy template: {$copied_template}.\n");
-		exit(1);
-	}
-}
-foreach (array('letter-of-assurance', 'late-arrival-affirmation-letter') as $uncopied_template) {
-	if (false !== strpos($internal_recipient_source, "'{$uncopied_template}'")) {
-		fwrite(STDERR, "Unexpected internal-copy template: {$uncopied_template}.\n");
 		exit(1);
 	}
 }

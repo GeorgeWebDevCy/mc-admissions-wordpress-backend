@@ -1687,21 +1687,27 @@ $rejected_advancement_case = array_merge($advancement_case, array('status' => 'r
 intake_assert_throws_contains('cannot be generated', static function () use ($assert_letter_available, $plugin, $rejected_advancement_case) {
 	$assert_letter_available->invoke($plugin, $rejected_advancement_case, 'acceptance-letter');
 }, 'A rejected Foundation advancement case must not generate an Acceptance Letter.');
-intake_assert_throws_contains('do not use an Offer Letter', static function () use ($assert_letter_available, $plugin, $advancement_case) {
-	$assert_letter_available->invoke($plugin, $advancement_case, 'offer-letter');
-}, 'Foundation advancement must never expose Offer Letter generation.');
-intake_assert_throws_contains('do not use a Payment Receipt', static function () use ($assert_letter_available, $plugin, $advancement_case) {
-	$assert_letter_available->invoke($plugin, $advancement_case, 'payment-receipt');
-}, 'Foundation advancement must never expose Payment Receipt generation.');
+$assert_letter_available->invoke($plugin, $advancement_case, 'offer-letter');
+intake_assert_throws_contains('Transaction Confirmation', static function () use ($assert_letter_available, $plugin, $advancement_case) {
+    $assert_letter_available->invoke($plugin, $advancement_case, 'payment-receipt');
+}, 'Foundation Advancement receipts must retain genuine payment evidence checks.');
+foreach (array('offer-letter', 'payment-receipt', 'acceptance-letter', 'letter-of-assurance', 'late-arrival-affirmation-letter') as $template_id) {
+    foreach (array('administrator', 'admissions-officer', 'migration-officer') as $role) {
+        intake_assert_same(true, $can_generate_letter->invoke($plugin, intake_user(array($role)), $template_id, $advancement_case), $role . ' may issue ' . $template_id . ' for Foundation Advancement.');
+    }
+    foreach (array('mc_agent', 'finance-officer', 'immigration-officer', 'registrar') as $role) {
+        intake_assert_same(false, $can_generate_letter->invoke($plugin, intake_user(array($role)), $template_id, $advancement_case), $role . ' must not gain Foundation Advancement letter rights.');
+    }
+}
 intake_assert_same(true, $can_generate_letter->invoke($plugin, $migration_user, 'acceptance-letter', $advancement_case), 'Migration may issue the special Acceptance Letter.');
 intake_assert_same(true, $can_generate_letter->invoke($plugin, intake_user(array('administrator')), 'acceptance-letter', $advancement_case), 'Administrators may issue the special Acceptance Letter.');
 intake_assert_same(true, $can_generate_letter->invoke($plugin, intake_user(array('admissions-officer')), 'acceptance-letter', $advancement_case), 'Admissions may issue the special Acceptance Letter.');
 intake_assert_same(true, $can_generate_letter->invoke($plugin, array('id' => 84, 'username' => 'MC-ADMISSIONS-DPT', 'name' => 'MC Admissions Department', 'email' => 'admissions@example.com', 'roles' => array('mc_agent')), 'acceptance-letter', $advancement_case), 'MC-ADMISSIONS-DPT may issue its special Acceptance Letter.');
 intake_assert_same(false, $can_generate_letter->invoke($plugin, intake_user(array('immigration-officer')), 'acceptance-letter', $advancement_case), 'Immigration must not issue the special Acceptance Letter.');
-intake_assert_same(false, $can_generate_letter->invoke($plugin, intake_user(array('administrator')), 'offer-letter', $advancement_case), 'Even administrators must not issue an Offer Letter for Foundation advancement.');
+intake_assert_same(true, $can_generate_letter->invoke($plugin, intake_user(array('administrator')), 'offer-letter', $advancement_case), 'Administrators may issue Foundation Advancement Offer Letters.');
 intake_assert_same(false, $can_generate_letter->invoke($plugin, intake_user(array('finance-officer')), 'payment-receipt', $advancement_case), 'No authorized role may issue a Payment Receipt for Foundation advancement.');
 intake_assert_same(true, $can_generate_letter->invoke($plugin, intake_user(array('administrator')), 'letter-of-assurance', $advancement_case), 'Administrators must retain later-stage Letter of Assurance access for Foundation advancement.');
-intake_assert_same(true, $can_generate_letter->invoke($plugin, intake_user(array('immigration-officer')), 'late-arrival-affirmation-letter', $advancement_case), 'Immigration must retain later-stage letter access after Foundation advancement reaches the ordinary migration workflow.');
+intake_assert_same(false, $can_generate_letter->invoke($plugin, intake_user(array('immigration-officer')), 'late-arrival-affirmation-letter', $advancement_case), 'Foundation Advancement letter access is scoped to its authorized roles.');
 
 $GLOBALS['wpdb'] = new MC_Intake_Test_Wpdb();
 $GLOBALS['wpdb']->application = intake_application(array(

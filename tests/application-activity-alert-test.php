@@ -912,14 +912,14 @@ alert_assert_contains(
 $generated_template_matrix = array(
 	'offer-letter' => array(
 		'label' => 'Offer letter',
-		'addresses' => array('actor@example.test', 'pambos.ch@mesoyios.ac.cy', 'marina.c@mesoyios.ac.cy'),
+		'addresses' => array('actor@example.test', 'president@mesoyios.ac.cy', 'accounts@mesoyios.ac.cy', 'pambos.ch@mesoyios.ac.cy', 'marina.c@mesoyios.ac.cy', 'migration@mesoyios.ac.cy', 'ngeorgiou@mesoyios.ac.cy'),
 	),
 	'payment-receipt' => array(
 		'label' => 'Payment receipt',
-		'addresses' => array('actor@example.test', 'pambos.ch@mesoyios.ac.cy', 'marina.c@mesoyios.ac.cy'),
+		'addresses' => array('actor@example.test', 'president@mesoyios.ac.cy', 'accounts@mesoyios.ac.cy', 'pambos.ch@mesoyios.ac.cy', 'marina.c@mesoyios.ac.cy', 'migration@mesoyios.ac.cy', 'ngeorgiou@mesoyios.ac.cy'),
 	),
-	'letter-of-assurance' => array('label' => 'Letter of assurance', 'addresses' => array('actor@example.test')),
-	'late-arrival-affirmation-letter' => array('label' => 'Late arrival affirmation letter', 'addresses' => array('actor@example.test')),
+	'letter-of-assurance' => array('label' => 'Letter of assurance', 'addresses' => array('actor@example.test', 'president@mesoyios.ac.cy', 'accounts@mesoyios.ac.cy', 'pambos.ch@mesoyios.ac.cy', 'marina.c@mesoyios.ac.cy', 'migration@mesoyios.ac.cy', 'ngeorgiou@mesoyios.ac.cy')),
+	'late-arrival-affirmation-letter' => array('label' => 'Late arrival affirmation letter', 'addresses' => array('actor@example.test', 'president@mesoyios.ac.cy', 'accounts@mesoyios.ac.cy', 'pambos.ch@mesoyios.ac.cy', 'marina.c@mesoyios.ac.cy', 'migration@mesoyios.ac.cy', 'ngeorgiou@mesoyios.ac.cy')),
 );
 foreach ($generated_template_matrix as $template_id => $template_definition) {
 	alert_reset_side_effects();
@@ -934,15 +934,6 @@ foreach ($generated_template_matrix as $template_id => $template_definition) {
 	);
 	alert_assert_same($template_definition['addresses'], alert_mail_addresses(), $template_id . ' must use its exact generated-document recipient policy.');
 	alert_assert_same(true, $generated_result['ok'], $template_id . ' must report success when every required recipient accepts the document.');
-	if (in_array($template_id, array('offer-letter', 'payment-receipt'), true)) {
-		foreach (array('president@mesoyios.ac.cy', 'accounts@mesoyios.ac.cy', 'migration@mesoyios.ac.cy') as $acceptance_only_address) {
-			alert_assert_same(
-				false,
-				in_array($acceptance_only_address, alert_mail_addresses(), true),
-				$template_id . ' must not inherit Acceptance Letter recipient ' . $acceptance_only_address . '.'
-			);
-		}
-	}
 	foreach ($GLOBALS['mc_alert_mail_calls'] as $mail_call) {
 		alert_assert_same(1, count($mail_call['to']), $template_id . ' must send each recipient a separate privacy-preserving message.');
 		alert_assert_same(1, count($mail_call['attachments']), $template_id . ' must attach the generated PDF to every separate message.');
@@ -964,6 +955,7 @@ $acceptance_expected_addresses = array(
 	'pambos.ch@mesoyios.ac.cy',
 	'marina.c@mesoyios.ac.cy',
 	'migration@mesoyios.ac.cy',
+	'ngeorgiou@mesoyios.ac.cy',
 );
 foreach ($acceptance_programmes as $programme_label => $programme_code) {
 	foreach (array('initial issuance', 'reissue') as $issuance_kind) {
@@ -983,7 +975,7 @@ foreach ($acceptance_programmes as $programme_label => $programme_code) {
 			$programme_label . ' ' . $issuance_kind . ' must retain the agency and add exactly the five Acceptance Letter recipients.'
 		);
 		alert_assert_same(
-			6,
+			7,
 			count($acceptance_delivery['sent']),
 			$programme_label . ' ' . $issuance_kind . ' must report all six distinct deliveries.'
 		);
@@ -1018,6 +1010,7 @@ alert_assert_same(
 		'pambos.ch@mesoyios.ac.cy',
 		'marina.c@mesoyios.ac.cy',
 		'migration@mesoyios.ac.cy',
+	'ngeorgiou@mesoyios.ac.cy',
 	),
 	alert_mail_addresses(),
 	'Acceptance Letter recipients must de-duplicate agency collisions and exclude student collisions case-insensitively.'
@@ -1028,7 +1021,7 @@ alert_assert_same(
 	'The agency and direct President copy must collapse to one delivery.'
 );
 alert_assert_same(false, in_array('accounts@mesoyios.ac.cy', alert_mail_addresses(), true), 'A student matching Accounts must not receive the generated letter.');
-alert_assert_same(4, count($acceptance_collisions['sent']), 'Only the four distinct non-student Acceptance Letter addresses must be reported as sent.');
+alert_assert_same(5, count($acceptance_collisions['sent']), 'Only the four distinct non-student Acceptance Letter addresses must be reported as sent.');
 $GLOBALS['mc_alert_users'][1]->user_email = $acceptance_original_owner_email;
 
 // Recipient de-duplication is case-insensitive. When the owning agency mailbox
@@ -1046,11 +1039,11 @@ $deduplicated_letter = $send_generated_letter->invoke(
 	base64_encode('%PDF-offline-generated-letter')
 );
 alert_assert_same(
-	array('pambos.ch@mesoyios.ac.cy', 'marina.c@mesoyios.ac.cy'),
+	array('pambos.ch@mesoyios.ac.cy', 'president@mesoyios.ac.cy', 'accounts@mesoyios.ac.cy', 'marina.c@mesoyios.ac.cy', 'migration@mesoyios.ac.cy', 'ngeorgiou@mesoyios.ac.cy'),
 	alert_mail_addresses(),
 	'Agency/internal duplicate addresses must collapse case-insensitively.'
 );
-alert_assert_same(2, count($deduplicated_letter['sent']), 'The deduplicated result must describe two distinct recipients.');
+alert_assert_same(6, count($deduplicated_letter['sent']), 'The deduplicated result must describe two distinct recipients.');
 $GLOBALS['mc_alert_users'][1]->user_email = $original_owner_email;
 
 // Student privacy wins over internal-copy routing: a configured internal copy
@@ -1066,12 +1059,12 @@ $student_collision_letter = $send_generated_letter->invoke(
 	base64_encode('%PDF-offline-generated-letter')
 );
 alert_assert_same(
-	array('actor@example.test', 'marina.c@mesoyios.ac.cy'),
+	array('actor@example.test', 'president@mesoyios.ac.cy', 'accounts@mesoyios.ac.cy', 'marina.c@mesoyios.ac.cy', 'migration@mesoyios.ac.cy', 'ngeorgiou@mesoyios.ac.cy'),
 	alert_mail_addresses(),
 	'The student address must be excluded even when it matches a required internal copy address.'
 );
 alert_assert_same(false, in_array('pambos.ch@mesoyios.ac.cy', alert_mail_addresses(), true), 'The student must never receive a generated official document.');
-alert_assert_same(2, count($student_collision_letter['sent']), 'The non-student agency and internal recipients must still receive the document.');
+alert_assert_same(6, count($student_collision_letter['sent']), 'The non-student agency and internal recipients must still receive the document.');
 
 // A deleted owner account invalidates stale application snapshots. Copied
 // templates still reach the two fixed internal recipients; agency-only
@@ -1102,6 +1095,7 @@ alert_assert_same(
 		'pambos.ch@mesoyios.ac.cy',
 		'marina.c@mesoyios.ac.cy',
 		'migration@mesoyios.ac.cy',
+	'ngeorgiou@mesoyios.ac.cy',
 	),
 	alert_mail_addresses(),
 	'An Acceptance Letter with a deleted owner must go only to its five required internal recipients.'
@@ -1120,10 +1114,9 @@ $missing_owner_agency_only = $send_generated_letter->invoke(
 	'assurance.pdf',
 	base64_encode('%PDF-offline-generated-letter')
 );
-alert_assert_same(array(), alert_mail_addresses(), 'An agency-only document must not use stale identity after its owner was deleted.');
-alert_assert_same(true, $missing_owner_agency_only['skipped'], 'An agency-only document with no authoritative owner must report a safe skip.');
-alert_assert_contains('no generated-letter email was attempted', $missing_owner_agency_only['error'], 'The agency-only skip reason must not claim that internal copies were attempted.');
-alert_assert_not_contains('required internal copies were attempted', $missing_owner_agency_only['error'], 'An uncopied template must not claim nonexistent internal-copy delivery.');
+alert_assert_same(array('president@mesoyios.ac.cy', 'accounts@mesoyios.ac.cy', 'pambos.ch@mesoyios.ac.cy', 'marina.c@mesoyios.ac.cy', 'migration@mesoyios.ac.cy', 'ngeorgiou@mesoyios.ac.cy'), alert_mail_addresses(), 'Assurance letters must still reach staff when the owner cannot be resolved.');
+alert_assert_same(false, $missing_owner_agency_only['skipped'], 'Staff delivery must proceed despite a missing owner.');
+alert_assert_contains('owning WordPress agency account could not be resolved', $missing_owner_agency_only['error'], 'The owner warning must remain in the audit.');
 
 // When an internal recipient also fails, retain both the missing-owner warning
 // and the transport failure; one must never overwrite the other.
@@ -1138,7 +1131,7 @@ $missing_owner_partial = $send_generated_letter->invoke(
 	'offer-partial.pdf',
 	base64_encode('%PDF-offline-generated-letter')
 );
-alert_assert_same(1, count($missing_owner_partial['sent']), 'One internal generated-letter copy must remain recorded as sent.');
+alert_assert_same(5, count($missing_owner_partial['sent']), 'One internal generated-letter copy must remain recorded as sent.');
 alert_assert_same(1, count($missing_owner_partial['failed']), 'One rejected internal copy must remain recorded as failed.');
 alert_assert_contains('owning WordPress agency account could not be resolved', $missing_owner_partial['error'], 'Partial delivery must preserve the identity warning.');
 alert_assert_contains('WordPress did not accept', $missing_owner_partial['error'], 'Partial delivery must also preserve the transport failure.');
@@ -1221,6 +1214,6 @@ alert_assert_contains('catch (Throwable $error)', $workflow_delivery_guard_sourc
 $plugin_source = file_get_contents(dirname(__DIR__) . '/mc-admissions-wordpress-backend.php');
 alert_assert_not_contains('should_send_draft_creation_alert', $plugin_source, 'The obsolete first-draft email gate must be absent from the plugin.');
 alert_assert_not_contains("'new-application-created'", $plugin_source, 'The obsolete first-draft email event must be absent from the plugin.');
-alert_assert_contains('Version: 0.2.76', $plugin_source, 'The plugin header must advertise version 0.2.76.');
+alert_assert_contains('Version: 0.2.77', $plugin_source, 'The plugin header must advertise version 0.2.77.');
 
 echo 'Application activity alert tests passed.' . PHP_EOL;

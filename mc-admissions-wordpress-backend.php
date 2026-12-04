@@ -3,7 +3,7 @@
  * Plugin Name: MC Admissions WordPress Backend
  * Plugin URI: https://www.mesoyios.ac.cy/
  * Description: WordPress REST backend for the MC Admissions desktop app.
- * Version: 0.2.76
+ * Version: 0.2.77
  * Requires at least: 6.2
  * Author: Mesoyios College
  * Author URI: https://www.mesoyios.ac.cy/
@@ -8761,51 +8761,16 @@ if (!class_exists('MC_Admissions_WordPress_Backend')) {
 		}
 
 		private function generated_admission_letter_internal_copy_recipients($template_id) {
-			if ('acceptance-letter' === (string) $template_id) {
-				return array(
-					array(
-						'email' => 'president@mesoyios.ac.cy',
-						'name' => 'President',
-						'role' => 'internal-document-copy',
-					),
-					array(
-						'email' => 'accounts@mesoyios.ac.cy',
-						'name' => 'Accounts',
-						'role' => 'internal-document-copy',
-					),
-					array(
-						'email' => 'pambos.ch@mesoyios.ac.cy',
-						'name' => 'Pambos',
-						'role' => 'internal-document-copy',
-					),
-					array(
-						'email' => 'marina.c@mesoyios.ac.cy',
-						'name' => 'Marina',
-						'role' => 'internal-document-copy',
-					),
-					array(
-						'email' => 'migration@mesoyios.ac.cy',
-						'name' => 'Migration',
-						'role' => 'internal-document-copy',
-					),
-				);
-			}
-
-			if (!in_array((string) $template_id, array('offer-letter', 'payment-receipt'), true)) {
+			if (!in_array((string) $template_id, array('offer-letter', 'payment-receipt', 'acceptance-letter', 'letter-of-assurance', 'late-arrival-affirmation-letter'), true)) {
 				return array();
 			}
-
 			return array(
-				array(
-					'email' => 'pambos.ch@mesoyios.ac.cy',
-					'name' => 'Pambos',
-					'role' => 'internal-document-copy',
-				),
-				array(
-					'email' => 'marina.c@mesoyios.ac.cy',
-					'name' => 'Marina',
-					'role' => 'internal-document-copy',
-				),
+				array('email' => 'president@mesoyios.ac.cy', 'name' => 'President', 'role' => 'internal-document-copy'),
+				array('email' => 'accounts@mesoyios.ac.cy', 'name' => 'Accounts', 'role' => 'internal-document-copy'),
+				array('email' => 'pambos.ch@mesoyios.ac.cy', 'name' => 'Pambos', 'role' => 'internal-document-copy'),
+				array('email' => 'marina.c@mesoyios.ac.cy', 'name' => 'Marina', 'role' => 'internal-document-copy'),
+				array('email' => 'migration@mesoyios.ac.cy', 'name' => 'Migration', 'role' => 'internal-document-copy'),
+				array('email' => 'ngeorgiou@mesoyios.ac.cy', 'name' => 'Nektaria', 'role' => 'internal-document-copy'),
 			);
 		}
 
@@ -8814,12 +8779,7 @@ if (!class_exists('MC_Admissions_WordPress_Backend')) {
 				is_array($application)
 				&& $this->is_foundation_advancement_programme($application['programmeCode'] ?? '')
 			) {
-				if (in_array($template_id, array('offer-letter', 'payment-receipt'), true)) {
-					return false;
-				}
-				if ('acceptance-letter' === $template_id) {
-					return $this->can_manage_foundation_advancement($user);
-				}
+				return $this->can_manage_foundation_advancement($user);
 			}
 
 			if ($this->is_admin_user($user)) {
@@ -8847,9 +8807,9 @@ if (!class_exists('MC_Admissions_WordPress_Backend')) {
 			if (
 				is_array($application)
 				&& $this->is_foundation_advancement_programme($application['programmeCode'] ?? '')
-				&& in_array((string) $template_id, array('offer-letter', 'payment-receipt'), true)
 			) {
-				return false;
+				return $this->is_admin_user($user)
+					|| $this->user_has_any_role($user, array('admissions-officer', 'migration-officer'));
 			}
 			if ($this->is_admin_user($user)) {
 				return true;
@@ -8919,19 +8879,13 @@ if (!class_exists('MC_Admissions_WordPress_Backend')) {
 			);
 
 			if ($is_foundation_advancement) {
-				if ('offer-letter' === $template_id) {
-					throw new Exception('Foundation advancement applications do not use an Offer Letter.');
+				if (
+					$this->workflow_status_rank($stage_key) < $this->workflow_status_rank('acceptance-issued')
+					|| $this->workflow_status_rank($stage_key) > $this->workflow_status_rank('enrollment-complete')
+				) {
+					throw new Exception('Submit the Foundation advancement application to the Acceptance Letter section first.');
 				}
-				if ('payment-receipt' === $template_id) {
-					throw new Exception('Foundation advancement applications do not use a Payment Receipt.');
-				}
-				if ('acceptance-letter' === $template_id) {
-					if (
-						$this->workflow_status_rank($stage_key) < $this->workflow_status_rank('acceptance-issued')
-					) {
-						throw new Exception('Submit the Foundation advancement application to the Acceptance Letter section first.');
-					}
-
+				if (in_array($template_id, array('offer-letter', 'acceptance-letter'), true)) {
 					return $case;
 				}
 			}
