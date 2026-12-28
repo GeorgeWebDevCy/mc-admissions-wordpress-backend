@@ -3,7 +3,7 @@
  * Plugin Name: MC Admissions WordPress Backend
  * Plugin URI: https://www.mesoyios.ac.cy/
  * Description: WordPress REST backend for the MC Admissions desktop app.
- * Version: 0.2.77
+ * Version: 0.2.78
  * Requires at least: 6.2
  * Author: Mesoyios College
  * Author URI: https://www.mesoyios.ac.cy/
@@ -1831,6 +1831,16 @@ if (!class_exists('MC_Admissions_WordPress_Backend')) {
 						'callback' => array($this, 'rest_update_operations'),
 						'permission_callback' => array($this, 'permission_authenticated'),
 					),
+				)
+			);
+
+			register_rest_route(
+				self::API_NAMESPACE,
+				'/applications/(?P<application_id>[A-Za-z0-9_-]+)/reassign-agent',
+				array(
+					'methods' => 'PATCH',
+					'callback' => array($this, 'rest_reassign_application_agent'),
+					'permission_callback' => array($this, 'permission_authenticated'),
 				)
 			);
 
@@ -5852,6 +5862,88 @@ if (!class_exists('MC_Admissions_WordPress_Backend')) {
 				'ok' => true,
 				'agent' => $this->agent_summary($created_agent, $profile),
 			), 201);
+		}
+
+		public function rest_reassign_application_agent(WP_REST_Request $request) {
+			global $wpdb;
+			$user = $this->current_session_user();
+			if (!$this->is_admin_user($user)) {
+				return $this->json_error_response('Administrator access required.', 403);
+			}
+			$params = $request->get_json_params();
+			if (!is_array($params) || count($params) !== 2
+				|| !isset($params['agentId'], $params['expectedUpdatedAt'])
+				|| !is_int($params['agentId']) || $params['agentId'] <= 0
+				|| !is_string($params['expectedUpdatedAt'])
+				|| !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/D', $params['expectedUpdatedAt'])) {
+				return $this->json_error_response('A valid target agent and application version are required.', 400);
+			}
+			try {
+				$expected = $this->iso_to_mysql_datetime($params['expectedUpdatedAt']);
+			} catch (Exception $error) {
+				return $this->json_error_response('Invalid application version.', 400);
+			}
+			$application_id = (string) $request['application_id'];
+			if (false === $wpdb->query('START TRANSACTION')) {
+				return $this->json_error_response('Unable to start the reassignment transaction.', 500);
+			}
+			try {
+				$application = $this->get_authorized_application_base($application_id, $user, true);
+				if ((string) $application['updatedAt'] !== $expected) {
+					throw new Exception(self::STALE_APPLICATION_ERROR, 409);
+				}
+				if (!$this->application_agent_reassignment_eligible($application)) {
+					throw new Exception('Only submitted, non-trashed external-agent applications can be reallocated.', 409);
+				}
+				$old_id = (int) $application['wordpressUserId'];
+				$new_id = $params['agentId'];
+				if ($old_id === $new_id) {
+					throw new Exception('Select a different agent.', 400);
+				}
+				$agent = get_userdata($new_id);
+				if (!$this->is_manageable_external_agent($agent) || !$this->is_agent_account_active($new_id)) {
+					throw new Exception('The selected agent is not an active external agency account.', 400);
+				}
+				$identity = $this->authoritative_agency_contact($new_id, array(), true);
+				// Only ownership/contact fields change. Existing case ID, student data,
+				// stage, documents, financial records and workflow history remain intact.
+				$written = $wpdb->query($wpdb->prepare(
+					"UPDATE {$this->applications_table} SET wordpressUserId = %d, wordpressUsername = %s, wordpressEmail = %s, agencyName = %s, consultantName = %s, consultantEmail = %s, consultantPhone = %s, lastUpdatedByName = %s, updatedAt = GREATEST(CURRENT_TIMESTAMP(3), DATE_ADD(updatedAt, INTERVAL 1000 MICROSECOND)) WHERE id = %s AND wordpressUserId = %d AND updatedAt = %s",
+					$new_id, $identity['wordpressUsername'], $identity['wordpressEmail'],
+					$identity['agencyName'], $identity['consultantName'], $identity['consultantEmail'],
+					$identity['consultantPhone'], $user['name'], $application_id, $old_id, $expected
+				));
+				if (false === $written) {
+					throw new Exception('Unable to reallocate the application.', 500);
+				}
+				if (1 !== $written) {
+					throw new Exception(self::STALE_APPLICATION_ERROR, 409);
+				}
+				try {
+					$this->create_required_activity(
+						$application_id, $user, 'application', 'Application reallocated to another agent',
+						sprintf('Previous owner: %s (#%d); new owner: %s (#%d).', (string) $application['wordpressUsername'], $old_id, $identity['wordpressUsername'], $new_id),
+						'Unable to record the application reassignment activity.'
+					);
+				} catch (Throwable $audit_error) {
+					throw new Exception('Unable to record the application reassignment activity.', 500);
+				}
+				if (false === $wpdb->query('COMMIT')) {
+					throw new Exception('Unable to commit the reassignment transaction.', 500);
+				}
+			} catch (Throwable $error) {
+				$wpdb->query('ROLLBACK');
+				$status = in_array($error->getCode(), array(400, 409, 500), true) ? $error->getCode() : 400;
+				return $this->json_error_response($status === 500 ? 'Unable to reallocate the application. No transfer was confirmed.' : $error->getMessage(), $status);
+			}
+			return new WP_REST_Response(array('ok' => true, 'applicationId' => $application_id), 200);
+		}
+
+		private function application_agent_reassignment_eligible($application) {
+			$stage = $this->canonical_status_key((string) ($application['status'] ?? ''));
+			return !in_array($stage, array('profile-preparation', 'trashed'), true)
+				&& !$this->is_foundation_advancement_programme((string) ($application['programmeCode'] ?? ''))
+				&& $this->is_manageable_external_agent(get_userdata((int) ($application['wordpressUserId'] ?? 0)));
 		}
 
 		public function rest_get_application(WP_REST_Request $request) {
@@ -11536,7 +11628,15 @@ if (!class_exists('MC_Admissions_WordPress_Backend')) {
 
 		private function get_admission_application_case($user, $application_id) {
 			$this->get_authorized_application_base($application_id, $user);
-			$case = $this->to_admission_case($this->get_detailed_application_record($application_id));
+			$record = $this->get_detailed_application_record($application_id);
+			$case = $this->to_admission_case($record);
+			if ($this->is_admin_user($user)) {
+				try {
+					$case['agentReassignmentEligible'] = $this->application_agent_reassignment_eligible($record);
+				} catch (Throwable $eligibility_error) {
+					$case['agentReassignmentEligible'] = false;
+				}
+			}
 			$case = $this->application_case_response_for_user($case, $user);
 			return $this->attach_assessment_message_history($case, $application_id, $user);
 		}

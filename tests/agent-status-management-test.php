@@ -62,6 +62,10 @@ final class MC_Agent_Status_Test_Role {
 
 final class MC_Agent_Status_Test_Wpdb {
 	public $profiles = array();
+	public $application = null;
+	public $activities = array();
+	public $fail_activity = false;
+	private $transaction_snapshot = null;
 
 	public function prepare($query, ...$args) {
 		if (1 === count($args) && is_array($args[0])) $args = array_values($args[0]);
@@ -80,6 +84,7 @@ final class MC_Agent_Status_Test_Wpdb {
 
 	public function get_row($prepared, $output = null) {
 		$call = $this->unpack($prepared);
+		if (false !== strpos($call['query'], 'FROM mc_admission_applications')) return $this->application;
 		if (false === strpos($call['query'], 'FROM mc_agency_profiles')) return null;
 		$user_id = (int) ($call['args'][0] ?? 0);
 		return $this->profiles[$user_id] ?? null;
@@ -91,7 +96,27 @@ final class MC_Agent_Status_Test_Wpdb {
 		return array_values($this->profiles);
 	}
 
-	public function query($prepared) { return 1; }
+	public function query($prepared) {
+		if ('START TRANSACTION' === $prepared) {
+			$this->transaction_snapshot = array($this->application, $this->activities);
+		} elseif ('ROLLBACK' === $prepared && null !== $this->transaction_snapshot) {
+			list($this->application, $this->activities) = $this->transaction_snapshot;
+			$this->transaction_snapshot = null;
+		} elseif ('COMMIT' === $prepared) {
+			$this->transaction_snapshot = null;
+		} elseif (is_array($prepared) && false !== strpos($prepared['query'], 'SET wordpressUserId =')) {
+			$args = $prepared['args'];
+			if (!$this->application || (int) $this->application['wordpressUserId'] !== $args[9] || $this->application['updatedAt'] !== $args[10]) return 0;
+			foreach (array('wordpressUserId', 'wordpressUsername', 'wordpressEmail', 'agencyName', 'consultantName', 'consultantEmail', 'consultantPhone', 'lastUpdatedByName') as $i => $key) $this->application[$key] = $args[$i];
+			$this->application['updatedAt'] = '2026-10-08 09:00:00.001';
+		}
+		return 1;
+	}
+	public function insert($table, $data, $formats = null) {
+		if ($this->fail_activity) return false;
+		$this->activities[] = $data;
+		return 1;
+	}
 }
 
 final class WP_Session_Tokens {
@@ -206,6 +231,7 @@ function absint($value) { return abs((int) $value); }
 function is_email($value) { return false !== filter_var((string) $value, FILTER_VALIDATE_EMAIL); }
 function get_avatar_url($user_id, $args = array()) { return ''; }
 function current_time($type, $gmt = false) { return '2026-10-08 09:15:00'; }
+function wp_generate_uuid4() { return 'test-activity'; }
 
 require dirname(__DIR__) . '/mc-admissions-wordpress-backend.php';
 
@@ -362,6 +388,56 @@ $final_reactivation = $plugin->rest_update_agent_status(new WP_REST_Request(arra
 agent_status_assert_same(200, $final_reactivation->get_status(), 'Reactivation must succeed after all critical writes can be verified.');
 
 $source = file_get_contents(dirname(__DIR__) . '/mc-admissions-wordpress-backend.php');
-agent_status_assert_same(true, false !== strpos($source, 'Version: 0.2.77'), 'The plugin header must advertise version 0.2.77.');
+agent_status_assert_same(true, false !== strpos($source, 'Version: 0.2.78'), 'The plugin header must advertise version 0.2.78.');
 
-echo "Agent status management tests passed.\n";
+
+$transfer_route = MC_Admissions_WordPress_Backend::API_NAMESPACE . '/applications/(?P<application_id>[A-Za-z0-9_-]+)/reassign-agent';
+agent_status_assert_same('PATCH', $GLOBALS['mc_agent_status_routes'][$transfer_route]['methods'] ?? null, 'Reallocation is PATCH-only.');
+agent_status_assert_same('rest_reassign_application_agent', $GLOBALS['mc_agent_status_routes'][$transfer_route]['callback'][1] ?? null, 'Reallocation handler must be registered.');
+
+$db = $GLOBALS['wpdb'];
+$original = array('id' => 'case-transfer', 'wordpressUserId' => 2, 'wordpressUsername' => 'agency-active', 'wordpressEmail' => 'active@example.test',
+	'agencyName' => 'Active Agency', 'consultantName' => 'Agent Two', 'consultantEmail' => 'active@example.test', 'consultantPhone' => '222',
+	'status' => 'Under review', 'programmeCode' => 'bachelor-business-administration', 'updatedAt' => '2026-10-08 09:00:00.000',
+	'referenceCode' => 'MC-TEST', 'fullName' => 'Synthetic Student', 'passportNumber' => 'TEST123', 'paymentStatus' => 'paid');
+$db->application = $original;
+$version = '2026-10-08T09:00:00.000Z';
+$transfer = static function ($new_id, $expected = null) use ($plugin, $version) {
+	return $plugin->rest_reassign_application_agent(new WP_REST_Request(array('application_id' => 'case-transfer'), array('agentId' => $new_id, 'expectedUpdatedAt' => $expected ?? $version)));
+};
+foreach (array(2, 4, 6) as $actor_id) {
+	$GLOBALS['mc_agent_status_current_user_id'] = $actor_id;
+	agent_status_assert_same(403, $transfer(9)->get_status(), 'Non-administrators must not be able to transfer applications.');
+}
+$GLOBALS['mc_agent_status_current_user_id'] = 1;
+foreach (array(2, 3, 5, 6, 8, 999, 7, '9', 0) as $bad_id) {
+	agent_status_assert_same(400, $transfer($bad_id)->get_status(), 'Reject same, inactive, system, staff, non-agent, missing, incomplete, forged or invalid owner.');
+	agent_status_assert_same($original, $db->application, 'Rejected transfer must leave the entire case unchanged.');
+}
+agent_status_assert_same(409, $transfer(9, '2026-10-08T08:00:00.000Z')->get_status(), 'A stale version must not transfer.');
+foreach (array('Draft', 'trashed') as $stage) {
+	$db->application = array_merge($original, array('status' => $stage));
+	agent_status_assert_same('Draft' === $stage ? 400 : 409, $transfer(9)->get_status(), 'Draft and trashed cases must not transfer.');
+}
+$db->application = $original;
+$db->fail_activity = true;
+agent_status_assert_same(500, $transfer(9)->get_status(), 'Failure to write audit must fail the transfer.');
+agent_status_assert_same($original, $db->application, 'Audit failure must roll back the owner update.');
+$db->fail_activity = false;
+agent_status_assert_same(200, $transfer(9)->get_status(), 'Administrator can reallocate a submitted case.');
+agent_status_assert_same(9, $db->application['wordpressUserId'], 'New owner ID must be authoritative.');
+agent_status_assert_same('legacy-agency', $db->application['wordpressUsername'], 'New owner username persisted.');
+agent_status_assert_same('legacy@example.test', $db->application['wordpressEmail'], 'New owner email persisted.');
+agent_status_assert_same('Legacy Agent', $db->application['consultantName'], 'New consultant name persisted.');
+foreach (array('id', 'status', 'referenceCode', 'fullName', 'passportNumber', 'paymentStatus', 'programmeCode') as $field) {
+	agent_status_assert_same($original[$field], $db->application[$field], 'Transfer must preserve ' . $field);
+}
+agent_status_assert_same(1, count($db->activities), 'One audit event only.');
+agent_status_assert_same('Application reallocated to another agent', $db->activities[0]['title'], 'Audit title records reallocation.');
+agent_status_assert_same('Principal', $db->activities[0]['actorName'], 'Audit identifies administrator.');
+$can_access = new ReflectionMethod($plugin, 'can_access_application');
+agent_status_assert_same(false, $can_access->invoke($plugin, $db->application, array('id' => 2, 'roles' => array('mc_agent'))), 'Previous owner loses access.');
+agent_status_assert_same(true, $can_access->invoke($plugin, $db->application, array('id' => 9, 'roles' => array('subscriber'))), 'New owner gains access.');
+agent_status_assert_same(409, $transfer(2)->get_status(), 'Replayed request with the old version must fail.');
+
+echo "Agent status management and application reallocation tests passed.\n";
